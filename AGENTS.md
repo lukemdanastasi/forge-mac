@@ -2,6 +2,8 @@
 
 Forge is a native Mac launcher and measurement tool for the Windows Battle.net edition of Diablo IV. Prioritise reliable launch, consistent frame delivery, visual quality, audio and safe recovery. The initial goal is 1440p at 60 FPS. Treat gameplay results as observations for a specific setup.
 
+Keep Forge, its updates and all our tools free of charge. Avoid paid tiers and subscriptions. The player supplies the game. Check third-party terms separately before distributing any components.
+
 ## Start here
 
 1. Read [the overview](README.md), [build steps](BUILD.md) and [privacy rules](PRIVACY.md). Run `git status --short --branch` and `git log -1 --oneline`. Preserve edits already present.
