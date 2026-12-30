@@ -30,6 +30,32 @@ struct PackageChecks {
         precondition(!identity.contains(Data(root.path.utf8)))
         rejects { _ = try EmbeddedRuntime.identity(for: String(repeating: "0", count: 64)) }
         rejects { _ = try EmbeddedRuntime(at: bundle) }
+        let path = root.appendingPathComponent("dist/Forge.app/Contents/SharedSupport/Runtime/wine").path
+        precondition(EmbeddedRuntime.playerLabel(in: root, for: path) == nil)
+        precondition(EmbeddedRuntime.playerLabel(in: root, for: "/other/wine") == nil)
         print("Swift package identity and library checks passed")
+
+        for msync in [false, true] {
+            for events in [false, true] {
+                let trial = PlayerTrialSettings(msync: msync, displayEvents: events)
+                for action in Action.allCases {
+                    rejects { _ = try trial.environment(for: action, packaged: false) }
+                    if action == .setup || (events && action != .present && action != .launch) {
+                        rejects { _ = try trial.environment(for: action, packaged: true) }
+                        continue
+                    }
+                    let env = try trial.environment(for: action, packaged: true)
+                    precondition(env.count == (msync ? 1 : 0) + (events ? 1 : 0))
+                    precondition(env["WINEMSYNC"] == (msync ? "1" : nil))
+                    precondition(env["METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS"] == (events ? "1" : nil))
+                }
+            }
+        }
+        precondition(PlayerTrialSettings.isIdle("/usr/bin/ps\n/Applications/Forge.app/Contents/MacOS/Forge"))
+        for name in ["", "\n", "   ", "/tmp/wineserver", "WINEBOOT.EXE", "CROSSOVER", "Agent.exe",
+                     #"C:\Games\Diablo IV\Diablo IV.exe"#, " Battle.net.exe", "Battle.net Launcher.exe"] {
+            precondition(!PlayerTrialSettings.isIdle(name))
+        }
+        print("Swift isolated trial settings and client checks passed")
     }
 }

@@ -14,7 +14,9 @@ class PackageTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         (self.root / "app").mkdir()
-        (self.root / "app/Info.plist").write_bytes(plistlib.dumps({"CFBundleName": "Forge"}))
+        (self.root / "app/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleName": "Forge Dev", "CFBundleDisplayName": "Forge Development"
+        }))
         for name in pack.INPUTS:
             source = self.root / name
             source.parent.mkdir(exist_ok=True, parents=True)
@@ -31,6 +33,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(actual, set(pack.INPUTS.values()) | {"Info.plist"})
         self.assertTrue((contents / "MacOS/Forge").stat().st_mode & 0o100)
         info = plistlib.loads((contents / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleName"], "Forge")
+        self.assertEqual(info["CFBundleDisplayName"], "Forge")
         self.assertEqual(info["CFBundleIdentifier"], "local.forge.player")
         self.assertEqual(info["ForgeRuntimeRevision"], pack.REVISION)
         self.assertNotIn(str(self.root), str(info))

@@ -39,6 +39,34 @@ struct Problem: Error, CustomStringConvertible {
     init(_ message: String) { description = message }
 }
 
+/// Optional single-process settings for the private, signed player test tool.
+/// Never persisted in a prefix, inherited from the terminal or enabled by the GUI.
+struct PlayerTrialSettings: Equatable {
+    let msync: Bool
+    let displayEvents: Bool
+
+    static func isIdle(_ listing: String) -> Bool {
+        let busy = Set(["wineserver", "wineboot.exe", "crossover", "battle.net.exe",
+                        "battle.net launcher.exe", "agent.exe", "diablo iv.exe"])
+        let names = listing.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            line.trimmingCharacters(in: .whitespaces).lowercased()
+                .split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
+        }
+        return !names.isEmpty && busy.isDisjoint(with: names)
+    }
+
+    func environment(for action: Action, packaged: Bool) throws -> [String: String] {
+        guard packaged, action != .setup else { throw Problem("Use the packaged test runtime after setup.") }
+        guard !displayEvents || action == .present || action == .launch else {
+            throw Problem("Per-frame events need a window or a client launch.")
+        }
+        var values = [String: String]()
+        if msync { values["WINEMSYNC"] = "1" }
+        if displayEvents { values["METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS"] = "1" }
+        return values
+    }
+}
+
 // The process boundary is deliberately independent of how we obtain Wine.
 // Only the plans below can populate the child argument list.
 struct RuntimePlan {
@@ -57,6 +85,7 @@ struct RuntimePlan {
     private let home: URL
     private let game: GameCopy?
     private let identity: Data
+    private let trialEnvironment: [String: String]
     private static let marker = ".forge-battlenet"
 
     private static func regularFile(_ url: URL) -> Bool {
@@ -67,7 +96,9 @@ struct RuntimePlan {
          installer: String? = nil, gameSource: String? = nil, writeCopy: Bool = false,
          clientGraphics: ClientGraphics = .automatic, skipNVAPI: Bool = false, metal3: Bool = false,
          largeSurface: Bool = false, presentMode: PresentMode? = nil, queryMemory: Bool = false,
-         useAppleLibrary: Bool = false, package: EmbeddedRuntime? = nil) throws {
+         useAppleLibrary: Bool = false, package: EmbeddedRuntime? = nil,
+         trial: PlayerTrialSettings? = nil) throws {
+        trialEnvironment = try trial?.environment(for: action, packaged: package != nil) ?? [:]
         guard action == .present || (!largeSurface && presentMode == nil && !queryMemory) else {
             throw Problem("Surface, scheduling and memory query options require the standalone window check.")
         }
@@ -184,6 +215,9 @@ struct RuntimePlan {
         (metal3 ? "\nMetal 3 requested for D3DMetal." : "") +
         (appleLibrary == nil ? "" : "\nApple 4.0 beta 4 library verified for WineCX.") +
         (queryMemory ? "\nCheck both DXGI memory segments before the first Present." : "") +
+        (trialEnvironment["WINEMSYNC"] == "1" ? "\nMSync requested for this process tree." : "") +
+        (trialEnvironment["METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS"] == "1" ?
+            "\nPer-frame Metal timing requested for this process tree." : "") +
         (game.map { "\n" + $0.summary } ?? "")
     }
 
@@ -223,6 +257,7 @@ struct RuntimePlan {
         if largeSurface { env["FORGE_PRESENT_1440P"] = "1" }
         if queryMemory { env["FORGE_QUERY_MEMORY"] = "1" }
         if action == .present { env["FORGE_PRESENT_MODE"] = String(presentMode.code) }
+        for (key, value) in trialEnvironment { env[key] = value }
         child.environment = env
         child.standardInput = FileHandle.nullDevice
         child.standardError = FileHandle.nullDevice

@@ -103,6 +103,7 @@ struct PassPoint {
     let footprint: UInt64
     let bytesRead: UInt64
     let focus: Focus
+    var hostMemory: MemoryCounters? = nil
 
     private static let secondsPerTick: Double = {
         var info = mach_timebase_info_data_t()
@@ -111,7 +112,7 @@ struct PassPoint {
     }()
 
     @MainActor
-    static func read(_ pid: pid_t) -> PassPoint? {
+    static func read(_ pid: pid_t, memory: Bool = false) -> PassPoint? {
         var usage = rusage_info_v2()
         let result = withUnsafeMutablePointer(to: &usage) { value in
             value.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -130,7 +131,8 @@ struct PassPoint {
             focus = front == pid ? .game : .other
         }
         return PassPoint(birth: usage.ri_proc_start_abstime, time: time, cpu: cpu,
-                         footprint: usage.ri_phys_footprint, bytesRead: usage.ri_diskio_bytesread, focus: focus)
+                         footprint: usage.ri_phys_footprint, bytesRead: usage.ri_diskio_bytesread, focus: focus,
+                         hostMemory: memory ? MemoryCounters.current() : nil)
     }
 }
 
@@ -143,7 +145,7 @@ struct PeakWindow: Decodable {
 struct PassSamples {
     let points: [PassPoint]
 
-    func report(peak: PeakWindow?) -> String? {
+    func report(peak: PeakWindow?, includeMemory: Bool = false) -> String? {
         guard let first = points.first, let last = points.last, last.time > first.time else { return nil }
         var maximumGap = 0.0
         for (a, b) in zip(points, points.dropFirst()) {
@@ -158,6 +160,13 @@ struct PassSamples {
         var lines = [focus + (clean ? "" : " · repeat pass, focus lost or coverage incomplete")]
         lines.append(String(format: "Game process · %.2f CPU s over %.2f s · %llu MiB sampled peak",
                             last.cpu - first.cpu, last.time - first.time, memory))
+        if includeMemory {
+            if clean, maximumGap <= 0.25, let system = memoryReport(peak: peak) {
+                lines.append(system)
+            } else {
+                lines.append("Memory pressure unavailable · check focus and sampling coverage")
+            }
+        }
         // Report only a bracket around the worst reporting window. CPU,
         // disk and GPU observations need not describe the same frame.
         if clean, let peak, peak.start < peak.end,
@@ -170,6 +179,36 @@ struct PassSamples {
             if let gpu = peak.gpu_max_ms, gpu.isFinite, gpu > 0 {
                 lines.append(String(format: "Same Metal reporting window · %.2f ms GPU max", gpu))
             }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func memoryReport(peak: PeakWindow?) -> String? {
+        let readings = points.compactMap(\.hostMemory)
+        guard readings.count == points.count, let first = readings.first, let last = readings.last,
+              readings.allSatisfy({ [1, 2, 4].contains($0.pressure) }),
+              zip(readings, readings.dropFirst()).allSatisfy({ $1.follows($0) })
+        else { return nil }
+
+        let warning = readings.filter { $0.pressure == 2 }.count
+        let critical = readings.filter { $0.pressure == 4 }.count
+        let normal = readings.count - warning - critical
+        let swapPeak = Double(readings.map(\.swapUsed).max() ?? 0) / 1_073_741_824
+        var lines = [
+            "System pressure · \(normal) normal · \(warning) warning · \(critical) critical samples",
+            String(format: "Swap · %.2f GiB peak use", swapPeak) +
+                " · \(last.swapins - first.swapins) pages in · \(last.swapouts - first.swapouts) out"
+        ]
+        // Use the two outer endpoints of the entire reporting window. The
+        // data cannot identify the game as the owner of any swap operation.
+        if let peak, peak.start < peak.end,
+           let a = points.lastIndex(where: { $0.time <= peak.start }),
+           let b = points.firstIndex(where: { $0.time >= peak.end }), a < b {
+            let elevated = readings[a...b].contains { $0.pressure != 1 }
+            let countIn = readings[b].swapins - readings[a].swapins
+            let countOut = readings[b].swapouts - readings[a].swapouts
+            let pressure = elevated ? "elevated pressure" : "normal pressure"
+            lines.append("Around longest interval · \(pressure) · \(countIn) pages in · \(countOut) out")
         }
         return lines.joined(separator: "\n")
     }

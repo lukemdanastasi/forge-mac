@@ -56,7 +56,8 @@ def assemble(contents, root):
         require(digest(source) == digest(target), "Component changed while copying.")
     with (root / "app/Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
-    info.update(CFBundleIdentifier=IDENTIFIER, CFBundleShortVersionString="0.2", CFBundleVersion="2",
+    info.update(CFBundleIdentifier=IDENTIFIER, CFBundleName="Forge", CFBundleDisplayName="Forge",
+                CFBundleShortVersionString="0.2", CFBundleVersion="2",
                 CFBundleIconFile="Forge.icns", ForgeRuntimeRevision=REVISION)
     with (contents / "Info.plist").open("xb") as stream:
         plistlib.dump(info, stream)

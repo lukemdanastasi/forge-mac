@@ -21,7 +21,15 @@ struct Workbench: View {
     @discardableResult
     private func checkGame() -> GameSession? {
         let builds = package.map { [$0.loader.path: EmbeddedRuntime.build] } ?? PreparedLaunch.buildNames(profiles)
-        let current = GameSession.visible(profiles: builds)
+        var current = GameSession.visible(profiles: builds)
+        // A developer window can see the game running in the player. Verify
+        // this checkout's app only when an otherwise unknown loader is inside
+        // it. Keep its library out of the development launch profiles.
+        if package == nil, let candidate = current, candidate.origin == .unknown,
+           let path = GameProcess.loaderPath(candidate.pid),
+           let label = EmbeddedRuntime.playerLabel(in: root, for: path) {
+            current = GameSession.visible(profiles: [path: label])
+        }
         game = current
         return current
     }
@@ -33,7 +41,14 @@ struct Workbench: View {
                     .frame(width: 44, height: 44)
                     .background(ember.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Forge").font(.system(size: 26, weight: .bold, design: .rounded))
+                    HStack(alignment: .center, spacing: 9) {
+                        Text("Forge").font(.system(size: 26, weight: .bold, design: .rounded))
+                        if package == nil {
+                            Text("Development").font(.caption.weight(.semibold))
+                                .foregroundStyle(ember).padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(ember.opacity(0.13), in: Capsule())
+                        }
+                    }
                     if let game {
                         Label("Diablo IV · " + game.origin.description, systemImage: "play.circle.fill")
                             .font(.callout).foregroundStyle(ember).lineLimit(1)
@@ -308,6 +323,8 @@ private struct BenchmarkPanel: View {
     @ViewState private var lookup = "Leave blank for notes only."
     @ViewState private var found: GameSession?
     @ViewState private var start: Date?
+    @ViewState private var awaitingGame = false
+    @ViewState private var includeMemory = false
     @ViewState private var observations: [String] = []
     @ViewState private var measurement = ""
     @ViewState private var copied = false
@@ -319,6 +336,7 @@ private struct BenchmarkPanel: View {
     private func select(_ session: GameSession?) {
         guard start == nil else { return }
         found = session
+        if session?.origin.runtime == nil { includeMemory = false }
         if let session {
             pid = String(session.pid)
             if let label = session.origin.runtime {
@@ -335,6 +353,7 @@ private struct BenchmarkPanel: View {
 
     private func begin() {
         let useMetal = !pid.isEmpty
+        let sampleMemory = includeMemory && found?.origin.runtime != nil
         if let found, PassPoint.read(found.pid)?.birth != found.birth {
             pid = ""
             self.found = nil
@@ -346,15 +365,20 @@ private struct BenchmarkPanel: View {
             ?? runtime + " (manual)"
         observations = ["\(label) · \(scene) · 1440p scene target, verify output and scale"]
         measurement = ""
+        awaitingGame = useMetal
         start = Date().addingTimeInterval(Double(leadSeconds))
         Task {
             if useMetal, let id = Int32(pid), id > 0 {
                 let script = root.appendingPathComponent("performance/metal.py")
-                measurement = await measureMetal(script, id)
+                measurement = await measureMetal(script, id, memory: sampleMemory) {
+                    start = Date()
+                    awaitingGame = false
+                }
             } else {
                 try? await Task.sleep(for: .seconds(leadSeconds + passSeconds))
                 measurement = "Observation only · no frame measurements"
             }
+            awaitingGame = false
             start = nil
         }
     }
@@ -379,11 +403,17 @@ private struct BenchmarkPanel: View {
                 Picker("Scene", selection: $scene) {
                     ForEach(["Town · first", "Town · warm", "Combat", "Free play"], id: \.self) { Text($0) }
                 }
+                Spacer()
+                Toggle("Memory pressure", isOn: $includeMemory)
+                    .toggleStyle(.checkbox)
+                    .disabled(found?.origin.runtime == nil)
+                    .help("Use Find game to match Diablo IV. Sample system pressure and swap during this pass.")
             }.disabled(start != nil)
             HStack {
                 TextField("Game PID (optional)", text: Binding(get: { pid }, set: {
                     pid = $0
                     found = nil
+                    includeMemory = false
                     lookup = $0.isEmpty ? "Leave blank for notes only." : "Confirm the game PID in Activity Monitor."
                 })).frame(width: 150)
                 Button("Find game") {
@@ -396,7 +426,9 @@ private struct BenchmarkPanel: View {
                 if let start {
                     TimelineView(.periodic(from: .now, by: 1)) { tick in
                         let s = Int(floor(tick.date.timeIntervalSince(start)))
-                        Text(s < 0 ? "Return to game in \(-s)s" : s < passSeconds ? "\(s) / \(passSeconds) s" : "Finishing…")
+                        Text(s < 0 ? "Return to game in \(-s)s" :
+                                awaitingGame ? "Waiting for game focus…" :
+                                s < passSeconds ? "\(s) / \(passSeconds) s" : "Finishing…")
                             .monospacedDigit().foregroundStyle(ember)
                     }
                     Spacer()
@@ -404,7 +436,7 @@ private struct BenchmarkPanel: View {
                         Button(label) {
                             let elapsed = max(0, Int(Date().timeIntervalSince(start)))
                             observations.append("\(elapsed) s · \(label)")
-                        }
+                        }.disabled(awaitingGame)
                     }
                 } else {
                     Text("\(leadSeconds) s countdown  ·  \(passSeconds) s route").foregroundStyle(.secondary)

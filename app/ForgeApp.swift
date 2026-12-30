@@ -21,7 +21,7 @@ struct ForgeApp: App {
 #endif
 
     var body: some Scene {
-        Window("Forge", id: "forge") {
+        Window(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Forge", id: "forge") {
 #if FORGE_PACKAGE
             switch validated {
             case .success(let package):

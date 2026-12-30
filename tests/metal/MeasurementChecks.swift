@@ -83,6 +83,26 @@ struct MeasurementChecks {
             PassPoint(birth: birth, time: time, cpu: time * 2, footprint: 3_145_728,
                       bytesRead: UInt64(time * 1_048_576), focus: focus)
         }
+        var early = PassLeadIn(point(0))
+        for n in 1..<20 { precondition(early.update(point(Double(n) / 4)) == .countdown) }
+        precondition(early.update(point(5)) == .ready)
+        var late = PassLeadIn(point(10, .other))
+        precondition(late.update(point(15, .other)) == .waiting)
+        precondition(late.update(point(15.25)) == .waiting)
+        precondition(late.update(point(15.5, .unknown)) == .waiting)
+        precondition(late.update(point(15.75)) == .waiting)
+        precondition(late.update(point(16.5)) == .waiting) // Gap resets the warm-up.
+        precondition(late.update(point(16.75)) == .waiting)
+        precondition(late.update(point(17)) == .ready)
+        for focus in [PassPoint.Focus.game, .other, .unknown] {
+            var deadline = PassLeadIn(point(1))
+            precondition(deadline.update(point(26, focus)) == .expired)
+        }
+        var stale = PassLeadIn(point(1))
+        precondition(stale.update(point(1.25, birth: 23)) == .changed)
+        precondition(stale.update(point(1)) == .changed)
+        print("Swift foreground lead-in checks passed")
+
         let times = (0...8).map { point(Double($0) / 4.0) }
         let peak = PeakWindow(start: 0.25, end: 1.25, gpu_max_ms: 21.50)
         let context = PassSamples(points: times).report(peak: peak)
@@ -102,5 +122,39 @@ struct MeasurementChecks {
         let gap = PassSamples(points: [point(0), point(2)]).report(peak: nil)
         precondition(gap?.contains("repeat pass") == true)
         print("Swift game discovery, focus and resource checks passed")
+
+        func counters(_ state: UInt32, _ value: UInt64) -> MemoryCounters {
+            MemoryCounters(pressure: state, swapUsed: 2_147_483_648, compressor: 1_048_576,
+                           swapins: 500 + value, swapouts: 22, compressions: 110, decompressions: 44)
+        }
+        var observed = times
+        for i in observed.indices {
+            observed[i].hostMemory = counters(i == 2 ? 2 : i == 8 ? 4 : 1, UInt64(i))
+        }
+        let memory = PassSamples(points: observed)
+        precondition(memory.report(peak: peak) == context)
+        let checked = memory.report(peak: peak, includeMemory: true)
+        precondition(checked?.contains("System pressure · 7 normal · 1 warning · 1 critical") == true)
+        precondition(checked?.contains("2.00 GiB peak use · 8 pages in · 0 out") == true)
+        precondition(checked?.contains("elevated pressure · 4 pages in · 0 out") == true)
+        precondition(checked?.contains("500") == false)
+        precondition(memory.report(peak: outside, includeMemory: true)?.contains("elevated pressure") == false)
+        for invalid in [nil, counters(1, 0), counters(9, 3)] {
+            var bad = observed
+            bad[3].hostMemory = invalid
+            let output = PassSamples(points: bad).report(peak: peak, includeMemory: true)
+            precondition(output?.contains("Memory pressure unavailable") == true)
+            precondition(output?.contains("pages in") == false)
+        }
+        var missing = observed
+        missing.remove(at: 4)
+        var lost = observed
+        lost[4] = point(1, .other)
+        lost[4].hostMemory = counters(2, 4)
+        for bad in [missing, lost] {
+            let output = PassSamples(points: bad).report(peak: peak, includeMemory: true)
+            precondition(output?.contains("Memory pressure unavailable") == true)
+        }
+        print("Swift system memory and reporting window checks passed")
     }
 }

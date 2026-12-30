@@ -13,6 +13,14 @@ struct EmbeddedRuntime {
     let loader: URL
     let resources: URL
 
+    static func playerLabel(in root: URL, for loaderPath: String) -> String? {
+        let app = root.resolvingSymlinksInPath().appendingPathComponent("dist/Forge.app")
+        guard loaderPath.hasPrefix(app.path + "/Contents/SharedSupport/Runtime/"),
+              app.resolvingSymlinksInPath().path == app.path,
+              let player = try? EmbeddedRuntime(at: app), player.loader.path == loaderPath else { return nil }
+        return "Packaged · " + build
+    }
+
     // Store a package identity in *new* libraries. Moving a verified copy of
     // Forge.app must not orphan the library. Never accept a developer marker.
     static func identity(for hash: String) throws -> Data {
@@ -95,7 +103,7 @@ struct EmbeddedRuntime {
     }
 
     func plan(in library: URL, action: Action = .launch, name: String = prefix,
-              installer: URL? = nil, game: URL? = nil) throws -> RuntimePlan {
+              installer: URL? = nil, game: URL? = nil, trial: PlayerTrialSettings? = nil) throws -> RuntimePlan {
         try Self.validate(library, outside: bundle)
         let graphics = action.graphicsCheck || action == .launch
         return try RuntimePlan(root: library, action: action, runtimePath: loader.path, prefixName: name,
@@ -104,6 +112,7 @@ struct EmbeddedRuntime {
                                clientGraphics: action == .launch ? .software : .automatic,
                                skipNVAPI: graphics, metal3: graphics, largeSurface: action == .present,
                                presentMode: action == .present ? .workerFiber : nil,
-                               queryMemory: action == .present, useAppleLibrary: graphics, package: self)
+                               queryMemory: action == .present, useAppleLibrary: graphics, package: self,
+                               trial: trial)
     }
 }

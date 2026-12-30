@@ -5,40 +5,40 @@
 
 # Forge
 
-Forge is an experimental macOS launcher for the Windows Battle.net edition of Diablo IV. It pairs a SwiftUI app with Wine, starts the official client and measures how evenly frames reach the display.
+**An experimental Mac launcher for the Windows Battle.net edition of Diablo IV.** Forge pairs a native SwiftUI app with a locally built Wine runtime. It opens the official client and measures how evenly frames reach the display.
 
-The first target is **2560 × 1440 at 60 FPS** on one 5K monitor, with a second display available for desktop use. At 60 FPS a new frame should arrive about every 16.67 ms. A fast average can still hide a visible freeze.
+[Build the app](BUILD.md) · [Prepare Wine](RUNTIME.md) · [Measure a run](BENCHMARK.md) · [For coding agents](AGENTS.md) · [Privacy](PRIVACY.md)
 
-## What works so far
+## Can I play it?
 
-A local Wine 11.0 build reached town, survived switching apps and produced working sound in early playtests. The Windows modules were compiled with GCC 16.2 and the macOS modules with Apple Clang. The tested graphics path used Apple's evaluation environment for Windows games with D3DMetal.
+Diablo IV reached town and combat on an Apple silicon Mac. The player heard working audio and switched away from the game and back. We’re targeting **2560 × 1440 at 60 FPS** on one 5K monitor while the other stays available for desktop use. We still see occasional stutters.
 
-| Town pass | Usable time | Average FPS | Longest display interval |
-|---|---:|---:|---:|
-| Forge, first pass | 67.00 s | 59.88 | 66.67 ms |
-| Forge, immediate repeat | 64.93 s | 59.71 | 233.33 ms |
-| CrossOver 26.3, warm reference | 62.00 s | 57.11 | 33.33 ms |
+**This is a source release.** The development app builds without a game, account or Wine installation. Playing requires a separate runtime, Apple’s evaluation components, the Windows Battle.net client and a licensed copy of Diablo IV. No prebuilt player or third-party binaries are included. The tested runtime runs independently of the CrossOver app.
 
-The repeat showed the problem we’re working on. A single interval lasted nearly a quarter of a second. Route, foreground history and cache state were not fully matched across runtimes. **These observations do not establish a performance win over CrossOver.** The display measurements are aggregated, so they cannot provide per-frame percentiles or 1% lows.
+## Try it from a fresh checkout
 
-## Build the development app
-
-This repository contains source code. You’ll need an Apple silicon Mac, a recent macOS SDK, Apple Command Line Tools and Python 3. The development app builds without any game or Wine files.
+On an Apple silicon Mac with Apple Command Line Tools, a recent macOS SDK and Python 3.12 or newer, clone this repository using **Code → HTTPS**. In Terminal, enter the checkout and run the following commands.
 
 ```sh
 make test
-build/forge displays
+build/forge --help
 open build/Forge.app
 ```
 
-[Build and playtest guide](BUILD.md) · [Privacy and local data](PRIVACY.md)
+Expect a window labelled **Development**. A fresh checkout opens on **Benchmark**. Choose **Launcher** to see the setup controls. An empty profile list is normal before you prepare a runtime. The [build guide](BUILD.md) explains each step and how to recover from common errors.
 
-## How it fits together
+**Only interested in the analysis?** Run `make test-analysis` with Python 3 and Make. It runs synthetic tests without Swift, a GPU capture or a game install.
 
-- **Launcher** uses a separate Wine environment for each installation. Battle.net handles authentication, game verification and updates. The player presses Play.
-- **Benchmark** checks the game process and foreground status, then reads Metal display summaries. It reports the longest interval, slowest roughly one-second window and available CPU, disk and GPU measurements.
-- **Player app** packages one reviewed Wine runtime with Forge. The writable game library stays outside the app. Building this variant requires locally prepared dependencies.
+## How smooth is it?
 
-The game, Battle.net installer, Apple evaluation tools, Wine binaries and account data are excluded. Use a licensed copy of the game and review the component providers’ terms before installing or packaging anything.
+One measured town pass averaged **59.81 FPS** over 64.25 seconds. Its longest display interval was **83.33 ms**, about five refresh periods on a 60 Hz display. An average near 60 can hide an obvious hitch. [See the measurements and comparison method](BENCHMARK.md) before comparing runtimes. A performance win over CrossOver remains unproven.
 
-Forge is an independent project. It is unaffiliated with Blizzard Entertainment, Apple or CodeWeavers. Diablo IV and Battle.net are trademarks of their respective owners.
+## Working with a coding agent
+
+Give the agent this repository and the following prompt.
+
+> Read the root agent guide and build guide. Check the working tree, run the offline checks supported by this machine and explain what passed and what you skipped. Leave the game, accounts and installed runtimes alone.
+
+Review [what to leave out of a bug report](PRIVACY.md) before sharing results.
+
+Forge is independent of Blizzard Entertainment, Apple and CodeWeavers. Diablo IV and Battle.net are trademarks of their respective owners. This snapshot has no project-wide license file. Third-party components have their own terms.

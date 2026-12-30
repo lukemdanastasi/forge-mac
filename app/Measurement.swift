@@ -85,6 +85,32 @@ func formatMetal(_ bytes: Data) -> String? {
 let passSeconds = 70
 let leadSeconds = 5
 
+/// Only the lead-in can move. Never pause, trim or restart a running pass.
+struct PassLeadIn {
+    enum Status { case countdown, waiting, ready, expired, changed }
+    private let initial: PassPoint
+    private var previous: Double
+    private var foregroundSince: Double?
+
+    init(_ first: PassPoint) {
+        initial = first
+        previous = first.time
+        foregroundSince = first.focus == .game ? first.time : nil
+    }
+
+    mutating func update(_ point: PassPoint) -> Status {
+        guard point.birth == initial.birth, point.time > previous else { return .changed }
+        let elapsed = point.time - initial.time
+        if elapsed >= Double(leadSeconds + 20) { return .expired }
+        if point.time - previous > 0.5 || point.focus != .game { foregroundSince = nil }
+        if point.focus == .game, foregroundSince == nil { foregroundSince = point.time }
+        previous = point.time
+        guard elapsed >= Double(leadSeconds) else { return .countdown }
+        if let foregroundSince, point.time - foregroundSince >= 0.5 { return .ready }
+        return .waiting
+    }
+}
+
 private func readMetal(_ script: URL, _ id: Int32) -> Data? {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
@@ -99,32 +125,52 @@ private func readMetal(_ script: URL, _ id: Int32) -> Data? {
 }
 
 @MainActor
-func measureMetal(_ script: URL, _ id: Int32) async -> String {
+func measureMetal(_ script: URL, _ id: Int32, requireForeground: Bool = true, memory: Bool = false,
+                  began: () -> Void = {}) async -> String {
     let unavailable = "No reliable summary. Check the game PID and layer, then repeat."
     let ended = "Game process unavailable or changed. Repeat with the current PID."
     guard id > 0, let first = PassPoint.read(id) else { return ended }
-    do { try await Task.sleep(for: .seconds(leadSeconds)) } catch { return unavailable }
-    guard let start = PassPoint.read(id), start.birth == first.birth else { return ended }
+    var leadIn = PassLeadIn(first)
+    var start: PassPoint
+    if requireForeground {
+        countdown: while true {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return unavailable }
+            guard let point = PassPoint.read(id) else { return ended }
+            switch leadIn.update(point) {
+            case .changed: return ended
+            case .expired: return "Pass did not start. Bring the game to the front and try again."
+            case .ready: start = point; break countdown
+            case .countdown, .waiting: continue
+            }
+        }
+    } else {
+        // The native test window is an accessory and never takes focus.
+        do { try await Task.sleep(for: .seconds(leadSeconds)) } catch { return unavailable }
+        guard let point = PassPoint.read(id), point.birth == first.birth else { return ended }
+        start = point
+    }
+    if memory { start.hostMemory = MemoryCounters.current() }
+    began()
     let sampler = Task { @MainActor () -> [PassPoint]? in
         var points = [start]
         while !Task.isCancelled {
-            do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
-            guard let point = PassPoint.read(id), point.birth == start.birth else { return nil }
+            do { try await Task.sleep(for: .milliseconds(memory ? 100 : 250)) } catch { break }
+            guard let point = PassPoint.read(id, memory: memory), point.birth == start.birth else { return nil }
             points.append(point)
         }
         return points
     }
     let data = await Task.detached { readMetal(script, id) }.value
     sampler.cancel()
-    guard var points = await sampler.value, let last = PassPoint.read(id), last.birth == start.birth
+    guard var points = await sampler.value, let last = PassPoint.read(id, memory: memory), last.birth == start.birth
     else { return ended }
     points.append(last)
     let samples = PassSamples(points: points)
     guard let data, let report = formatMetal(data),
           let metal = try? JSONDecoder().decode(MetalSummary.self, from: data) else {
-        return [unavailable, samples.report(peak: nil)].compactMap { $0 }.joined(separator: "\n")
+        return [unavailable, samples.report(peak: nil, includeMemory: memory)].compactMap { $0 }.joined(separator: "\n")
     }
-    guard let context = samples.report(peak: metal.peak_window) else { return ended }
+    guard let context = samples.report(peak: metal.peak_window, includeMemory: memory) else { return ended }
     let short = metal.sample_duration_ms < 60_000 ? "\nLess than 60 s measured. Repeat for comparison." : ""
     return report + "\n" + context + short
 }

@@ -1,47 +1,76 @@
-# Build and playtest
+# Build and run Forge
 
-## Development app
+[Overview](README.md) · [Wine recipe](RUNTIME.md) · [Benchmark guide](BENCHMARK.md) · [Privacy](PRIVACY.md)
 
-The initial target is Apple silicon running macOS 27 with a current Swift toolchain, the macOS SDK, Make and Python 3. Use Rosetta for x86_64 Wine. The optional Windows graphics fixtures require Clang and Rust's `rust-lld`. Forge uses the system `metalperftrace` tool and `/usr/bin/python3` for live summaries.
+## 1. Build the development app
+
+Use an Apple silicon Mac with Apple Command Line Tools, Swift, Clang, the macOS SDK, Make and Python 3.12 or later. The tested host used macOS 27 and SDK 27.2. Other combinations need validation. For the optional runtime build, choose a checkout path without spaces.
+
+Clone with the HTTPS URL from GitHub’s **Code** menu or unpack the source ZIP. In Terminal, change into the folder containing `Makefile`. No package manager install, game download or account is required for the offline checks.
 
 ```sh
-make all test
+make help
+make test
+build/forge --help
+```
+
+Expect Swift checks to print `passed` and each Python suite to finish with `OK`. The launcher tests create temporary mock installations and run a local test program. To build only, use `make all`. For the Python analysis tests alone, run `make test-analysis`.
+
+From a logged-in desktop, run the following.
+
+```sh
 build/forge displays
 open build/Forge.app
 ```
 
-Run from the checkout root. Keep the development app in place so that it can find `performance/metal.py`. Tests use fixtures and simulated data. They neither sign into Battle.net nor establish that the game works.
+The CLI lists online displays. Keep the development app under `build/` so it can find [the Metal reader](performance/metal.py). A clean checkout starts on **Benchmark**. Switch to **Launcher** to inspect the controls. You can stop here if you only want to explore the app.
 
-## Check a runtime
+## 2. Prepare a runtime
 
-Supply your own trusted Wine installation. Use the actual Mac Wine loader executable. A shell wrapper or the CrossOver app is not a valid loader selection. The launcher expects a 64-bit Mach-O file. These standalone Windows checks use fresh prefix names and leave the game alone.
+Follow the [Wine build and checks](RUNTIME.md) before opening the client. Rosetta is needed to run the x86_64 components on Apple silicon. Use the actual Mach-O Wine loader. A shell wrapper or an app bundle will fail validation.
+
+The rest of this guide assumes a new runtime named `cxgcc`. A prefix is a directory containing the Windows installation for one Wine build. Each new setup needs a fresh prefix. Keep a working prefix and its matching loader together.
+
+## 3. Set up the official client
+
+1. Obtain the [Windows Battle.net installer](https://download.battle.net/en-us/desktop). Choose the **Windows** download and check the filename is `Battle.net-Setup.exe`.
+2. Choose **Launcher → Select Wine…**. Press **Command–Shift–G** in the file picker to enter the full loader path printed by the runtime guide. Choose **Set up Battle.net**, enter `battlenet-cxgcc-01` under **Prefix** and select the installer with **Select setup…**. Leave write-copy compatibility on.
+3. Optionally choose **Copy installed game…** and select a complete, stopped `Diablo IV` folder on the same APFS volume. Forge clones selected content and the game’s install record. It skips account folders and the global client database. Otherwise install normally in Battle.net.
+4. Click **Check plan**, review the paths and start setup. Keep the default Windows client location. The player handles prompts, terms and sign-in. If the client is blank after installation, let updates finish, quit normally and reopen with the settings below.
+5. For copied content, use Battle.net’s Locate option on `C:\Games\Diablo IV` and let it verify the game. If a full download is unexpected, pause and check the folder. Quit Battle.net normally once updates finish.
+
+## 4. Reopen and play
+
+Restart the development app and choose **Launcher → Load profile → Wine 11.0 · GCC · 1440p test** if available. Otherwise choose the same Wine executable and prefix, select **Open Battle.net**, set the browser to **Software**, enable write-copy compatibility, skip optional NVIDIA interfaces, enable Metal 3 and select the verified Apple library path. Software rendering here affects the client browser only.
+
+Click **Check plan** and review it before opening Battle.net. Sign in privately and press **Play** in the official client. Confirm resolution, audio and graphics in the game. When finished, exit Diablo IV, wait for updates and quit the client before changing configurations.
+
+### Equivalent CLI plans
+
+Run setup only once, using either the GUI or CLI. The following commands are previews. Adjust the installer location as needed. Append `--run` to the relevant command only when you want to execute it. Keep the same shell or set the variables again.
 
 ```sh
-wine="/absolute/path/to/Libraries/Wine/lib/wine/x86_64-unix/wine"
-build/forge smoke --runtime "$wine" --prefix test64 --run
-build/forge smoke32 --runtime "$wine" --prefix test32 --run
-make probe present
-build/forge probe --runtime "$wine" --prefix testgpu --run
+wine="$PWD/.local/winecx-local-cxgcc/Libraries/Wine/lib/wine/x86_64-unix/wine"
+prefix=battlenet-cxgcc-01
+build/forge setup --runtime "$wine" --prefix "$prefix" --writecopy \
+  --installer "$HOME/Downloads/Battle.net-Setup.exe"
 ```
 
-The GUI supports the same actions in **Launcher**. Use **Check plan** before executing a test. Dry runs validate local paths and the requested operation. They do not prove compatibility.
+After the client is installed and closed, preview the repeatable launch.
 
-## Official client
+```sh
+build/forge launch --runtime "$wine" --prefix "$prefix" --writecopy \
+  --client-software --no-nvapi --metal3 --apple-library
+```
 
-1. Obtain the [official Windows Battle.net installer](https://download.battle.net/en-us/desktop). In **Launcher**, choose the Wine executable, a fresh prefix name and **Set up Battle.net**. Select `Battle.net-Setup.exe` and check the plan.
-2. To save another download, **Copy installed game…** accepts a complete stopped Diablo IV installation on the same APFS volume. Forge clones selected game content, including its install record. It excludes the global client database and account folders.
-3. Finish the official installation and sign in privately. If reusing content, locate `C:\Games\Diablo IV` and allow the client to verify it. Keep each installation independent.
-4. Quit the client normally after updates finish. Reopen it with the same Wine loader and prefix via **Open Battle.net**. Use **Software** for the Battle.net browser if necessary. This controls browser rendering only.
-5. Launch Diablo IV from Battle.net. Leave the game and its integrity mechanisms intact. Quit the game, wait for updates and close Battle.net before switching runtimes.
+## Troubleshooting
 
-## Graphics and packaging
+| Symptom | Next step |
+|---|---|
+| Swift or SDK missing | Check `xcode-select -p`, `xcrun --find swiftc` and `xcrun --sdk macosx --show-sdk-version`. Use the Python checks while configuring the Mac. |
+| No profile appears | Presets require the matching runtime directory, setup marker, installed launcher and validated libraries. Restart Forge after setup. Select custom paths manually. |
+| Prefix exists or belongs to another build | Return to the original loader for that prefix or use a fresh name for setup. Never edit the marker or remove an existing installation as a shortcut. |
+| Play returns to Update | Let the official client finish updates. Check the selected installation and use its repair tools if needed. A launcher exit alone says nothing about gameplay. |
+| Package rejects a rebuilt runtime | Use `build/Forge.app`. The optional `make package` target requires an exact previously reviewed payload. A rebuild can differ in timestamps and hashes. Keep the checks intact. |
 
-The tested configuration uses Wine 11.0 from the [public CodeWeavers 26.3 source archive](https://www.codeweavers.com/crossover/source), with MinGW-w64 GCC for Windows, Apple Clang for macOS and [Apple's evaluation environment](https://developer.apple.com/games/game-porting-toolkit/) 4.0 beta 4. The working profile requests write-copy compatibility, the software client browser, Metal 3, the verified Apple library path and no optional NVIDIA interfaces. Other combinations are experimental.
-
-`make package` expects the exact locally reviewed runtime inventory and its original notices. The packager checks the complete tree and Apple signatures before signing `dist/Forge.app`. It refuses an unknown payload or an existing destination. A fresh source checkout alone cannot produce this specific package. There is no public runtime download here. The package has a local ad hoc signature and is intended for testing.
-
-## Measure a pass
-
-Choose **Benchmark**, check the runtime, select a scene and press **Find game**. Confirm the correct game window and display. Start a pass and return to the game within five seconds. Play the same route for 70 seconds. Copy the summary before starting the next pass.
-
-Compare the same build, resolution, scaling, graphics settings, frame cap, displays and sound output. Keep focus on the game. Separate cold and warm passes, alternate the order and collect at least three warm repetitions per scene and runtime. Require at least 60 measured seconds per pass. Keep combat and town separate. Report stalls, focus recovery, visual errors and audio issues alongside FPS. A 1440p Metal drawable alone cannot confirm the game's internal scene resolution.
+If an experiment fails, quit its client and reselect the previous loader and prefix. Review the [privacy checklist](PRIVACY.md) before reporting the failure.

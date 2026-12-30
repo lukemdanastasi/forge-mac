@@ -1,8 +1,20 @@
 SWIFT = swiftc -module-cache-path .build/swift-cache
 ENGINE = engine/Runtime.swift engine/AppleGraphics.swift engine/GameCopy.swift engine/EmbeddedRuntime.swift
-APP = $(ENGINE) engine/GameStartup.swift engine/PreparedLaunch.swift app/Workbench.swift app/PlayerPanel.swift app/Measurement.swift app/PassMonitor.swift app/ForgeApp.swift
-.PHONY: all test probe present metal package
+MONITOR = app/PassMonitor.swift app/MemoryCounters.swift
+APP = $(ENGINE) engine/GameStartup.swift engine/PreparedLaunch.swift app/Workbench.swift app/PlayerPanel.swift app/Measurement.swift $(MONITOR) app/ForgeApp.swift
+.PHONY: all help test test-analysis probe present metal package events
 all: build/forge build/Forge.app/Contents/MacOS/Forge
+
+help:
+	@printf '%s\n' 'make test-analysis  Run offline Python analysis tests with synthetic data' \
+		'make all            Build the development app and CLI on macOS' \
+		'make test           Build and run all offline checks on macOS' \
+		'make probe present  Build optional Windows graphics fixtures with Clang and Rust' \
+		'Read BUILD.md in the public snapshot for setup. No game is needed for these commands.'
+
+test-analysis:
+	python3 -B -m unittest discover -s tests/performance
+	python3 -B -m unittest discover -s tests/metal
 
 build:
 	mkdir -p build
@@ -21,11 +33,15 @@ present: build/forge-present.exe
 build/forge-present.exe: graphics/present.c graphics/build-present.sh | build
 	sh graphics/build-present.sh
 
+events: build/forge-events.exe
+build/forge-events.exe: tests/performance/event_roundtrip.c tests/performance/build-events.sh | build
+	sh tests/performance/build-events.sh
+
 metal: build/metal-probe
 build/metal-probe: tests/metal/Probe.swift | build
 	$(SWIFT) $< -o $@
 
-build/measurement-checks: tests/metal/MeasurementChecks.swift app/Measurement.swift app/PassMonitor.swift | build
+build/measurement-checks: tests/metal/MeasurementChecks.swift app/Measurement.swift $(MONITOR) | build
 	$(SWIFT) -parse-as-library $^ -o $@
 
 build/game-startup-checks: tests/launcher/GameStartupChecks.swift engine/GameStartup.swift | build
@@ -37,17 +53,22 @@ build/profile-checks: tests/launcher/ProfileChecks.swift engine/PreparedLaunch.s
 build/package-checks: tests/launcher/PackageChecks.swift $(ENGINE) | build
 	$(SWIFT) -parse-as-library $^ -o $@
 
-build/check-embedded: tests/launcher/CheckEmbedded.swift $(ENGINE) | build
+build/check-embedded: tests/launcher/CheckEmbedded.swift $(ENGINE) app/Measurement.swift $(MONITOR) | build
 	$(SWIFT) -parse-as-library $^ -o $@
+
+build/player-trial: tests/launcher/PlayerTrial.swift $(ENGINE) | build
+	$(SWIFT) -parse-as-library $^ -o $@
+
+build/check-msync: tests/launcher/check_msync.c | build
+	clang -Wall -Wextra -Werror $< -o $@
 
 test: all build/fixture build/measurement-checks build/game-startup-checks build/profile-checks build/package-checks
 	build/measurement-checks
 	build/game-startup-checks
 	build/profile-checks
 	build/package-checks
-	python3 -m unittest discover -s tests/launcher -v
-	python3 -m unittest discover -s tests/performance -v
-	python3 -m unittest discover -s tests/metal -v
+	python3 -B -m unittest discover -s tests/launcher -v
+	$(MAKE) test-analysis
 
 build/Forge.app/Contents/MacOS/Forge: $(APP) app/Info.plist | build
 	mkdir -p build/Forge.app/Contents/MacOS
@@ -66,5 +87,8 @@ build/Forge.icns: app/Icon.swift | build
 package: build/forge-player build/Forge.icns probe present
 	python3 -m engine.package_app
 
-build/metal-bridge: tests/metal/Bridge.swift app/Measurement.swift app/PassMonitor.swift | build
+build/metal-bridge: tests/metal/Bridge.swift app/Measurement.swift $(MONITOR) | build
+	$(SWIFT) -parse-as-library $^ -o $@
+
+build/window-sampler: tests/metal/WindowSampler.swift $(ENGINE) engine/PreparedLaunch.swift $(MONITOR) | build
 	$(SWIFT) -parse-as-library $^ -o $@

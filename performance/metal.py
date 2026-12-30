@@ -9,6 +9,14 @@ import sys
 import time
 
 
+class ReportingDiscontinuity(ValueError):
+    """A gap or overlap between Metal reports, not a frame interval."""
+
+    def __init__(self, separation_seconds):
+        super().__init__("discontinuous reporting windows")
+        self.separation_ms = 1000 * separation_seconds
+
+
 def unique_fields(pairs):
     result = {}
     for key, value in pairs:
@@ -141,7 +149,7 @@ def summarize(stream, pid, name=None, *, include_peak_window=False):
         stats = layer["Performance Stats"]
         start, end, count, duration, dropped, peak = window_metrics(stats)
         if previous is not None and abs(start - previous) > 0.00001:
-            raise ValueError("discontinuous reporting windows")
+            raise ReportingDiscontinuity(start - previous)
         previous = end
         skipped += dropped
         timing = gpu_walltime(stats)
